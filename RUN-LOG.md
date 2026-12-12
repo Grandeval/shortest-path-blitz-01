@@ -1,70 +1,82 @@
-# Run log — Shortest Path Blitz build v3 (9 Des 2026, ~18:45 WIB)
+# Run log — Shortest Path Blitz v2 (12 Des 2026, ~02:10 WIB)
 
-## Kit scorer (house scorer, program/scorer/main.ts, dijalankan langsung)
+Improvement round dari v1 (scored 29 pass/2 skip/0 fail; A/B lokal v1:
+total 1,23× vs reference, p1 1,14×). Target rank: minimum 10 besar,
+ujung juara 1. Kit diunduh ulang 12 Des — RULES.txt berubah hanya di
+satu hal material: entry wajib membaca `MAKEFUN_INPUT_DIR` /
+`MAKEFUN_OUTPUT_DIR` (fallback `/input` `/output`) untuk driver process;
+v2 menerapkannya.
+
+## Kit scorer (house scorer, dijalankan langsung)
 
 - `{"passed":1,"score":100,"tests_passed":4,"tests_total":4}` — 4/4 contoh publik lolos.
-- Docker tidak tersedia di VM ini → `grade-local --driver docker` tidak bisa
-  jalan; sebagai gantinya scorer house dijalankan langsung di atas output
-  `main.py` (protokol /input → /output yang sama dengan grading).
+- `grade-local --driver process` tidak bisa jalan di VM (tidak ada
+  python3.13 di PATH; docker juga tidak ada) → scorer house
+  (`program/scorer/main.ts`) dijalankan langsung di atas output main.py
+  dengan env `MAKEFUN_*_DIR`, protokol yang sama dengan grading.
 
-## Harness lokal (python3 test_solver.py --runs 3, subprocess incl. start interpreter)
+## A/B final in-process (21 repetisi, urutan dibalik tiap ronde, median, GC off)
 
-Kebenaran 100% pada 11 kasus sintetis + 4 contoh kit (vs reference.py):
+| kasus | ref (s) | v1 (s) | v2 (s) | v2/ref | v2/v1 |
+|---|---|---|---|---|---|
+| p1-practice | 0,0985 | 0,0897 | 0,0810 | 1,22× | 1,11× |
+| random-sparse | 0,0419 | 0,0408 | 0,0304 | 1,38× | 1,34× |
+| chain | 0,0747 | 0,0719 | 0,0663 | 1,13× | 1,09× |
+| fanout | 0,1037 | 0,0789 | 0,0631 | 1,64× | 1,25× |
+| ties-012 | 0,1143 | 0,0790 | 0,0661 | 1,73× | 1,19× |
+| repeated-pairs | 0,1933 | 0,1709 | 0,1404 | 1,38× | 1,22× |
+| many-sources | 0,0765 | 0,0606 | 0,0518 | 1,48× | 1,17× |
+| disconnected | 0,0060 | 0,0056 | 0,0046 | 1,28× | 1,22× |
+| edge-cases | 0,0000 | 0,0000 | 0,0000 | 0,87× | 0,96× (noise, kasus mikro) |
+| no-edges | 0,0017 | 0,0003 | 0,0002 | 9,88× | 1,50× |
+| grid | 0,0771 | 0,0797 | 0,0647 | 1,19× | 1,23× |
+| dial-abort | 0,0223 | 0,0525 | 0,0218 | 1,03× | 2,41× |
+| **TOTAL** | **0,8099** | **0,7299** | **0,5904** | **1,37×** | **1,24×** |
 
-| kasus | ref (s) | main (s) | speedup | verdict |
-|---|---|---|---|---|
-| random-sparse | 0,085 | 0,075 | 1,13× | OK |
-| chain | 0,113 | 0,110 | 1,03× | OK |
-| fanout | 0,146 | 0,125 | 1,17× | OK |
-| ties-012 (+8 shortcut ≤64) | 0,154 | 0,106 | 1,45× | OK |
-| repeated-pairs | 0,237 | 0,212 | 1,12× | OK |
-| many-sources | 0,116 | 0,096 | 1,20× | OK |
-| disconnected | 0,040 | 0,040 | 0,99× | OK (noise startup) |
-| edge-cases | 0,030 | 0,032 | 0,93× | OK (noise startup) |
-| no-edges | 0,032 | 0,033 | 0,98× | OK (noise startup) |
-| grid | 0,118 | 0,114 | 1,03× | OK |
-| dial-abort (stress fallback) | 0,063 | 0,089 | 0,70× | OK (benar; kasus patologis, bukan bentuk hidden test) |
-| kit ex1/ex2/ex3/p1 | — | 0,033–0,151 | — | OK semua |
+Syarat submit v2 (total > 1,23× DAN p1 > 1,14× vs reference): **tercapai**
+(1,37× dan 1,22×). Kebenaran: output identik vs reference di semua 12
+kasus + 300 fuzz acak (bobot 0, parallel, self-loop, s==t, w s.d. 10^12)
++ jalur q>20000. Harness subprocess `test_solver.py --runs 3`: semua
+kasus OK; kasus mikro (edge-cases/disconnected/no-edges) selisih
+±1–2 ms = noise startup.
 
-Kasus kecil (0,03 dtk) didominasi start interpreter ~30 ms → selisih ±2–5 ms
-adalah noise, tidak relevan untuk cpu_us (null control mengurangi startup).
+## Yang diubah (satu perubahan per pengukuran)
 
-## A/B final in-process (31 repetisi, urutan dibalik tiap ronde, median + IQR)
+1. **Parse C JSON scanner** (`_json.make_scanner`): 1,41–1,68× vs
+   `map(int, data.split())` di semua bentuk kasus. Import `json` penuh
+   +~8 ms/proses (menghapus gain parse per test) → pakai `_json`
+   (+~1,6 ms), fallback `map(int,...)` bila tidak ada. `eval` ditolak:
+   10× lebih lambat.
+2. **CSR build** `zip` + `accumulate` + `max()`: build ~25% lebih cepat
+   (p1 0,0088 → 0,0066 dtk).
+3. **Bucket-heap list-stack** (bukan deque), gate baru `max_w ≤ 1000`
+   dan `m ≥ 1,5n` (gate hub per-source v1 dibuang — dengan bobot besar
+   bucket kalah bahkan untuk source hub, 0,89×): fanout search
+   0,051 → 0,027 dtk; ties bucket 0,031 vs heap 0,060. Grid bobot ≤1000
+   bucket 0,96× (kalah tipis; grid hidden max_w 27.692 → heap).
+   Chain bobot kecil 0,75× → dikecualikan gate `m ≥ 1,5n`.
+4. **Dial circ list-stack + abort adaptif** (`scanned > 1024 + 8*settled`,
+   ganti budget tetap 200.000): ties search 0,030 dtk (terbaik),
+   dial-abort 0,0508 → 0,0218 dtk total (0,55× → 1,03× vs ref).
+5. **Grouping langsung** s→{t:[slot]} bila q > 20.000: grouping
+   repeated-pairs 0,0197 → 0,0126 dtk (di q=10.000 justru lebih lambat
+   0,0024 → 0,0045, makanya digerbang).
+6. **Bytearray target test** bila target < n/3 dan source sedikit:
+   p1 search 0,0527 → 0,0503, grid 0,0427 → 0,0388; chain kalah
+   (0,0573 → 0,0591, target padat) → digerbang kepadatan.
+7. **`MAKEFUN_INPUT_DIR/OUTPUT_DIR`** sesuai kit terbaru.
 
-| kasus | ref (s) | main (s) | speedup | IQR main |
-|---|---|---|---|---|
-| p1-practice | 0,098 | 0,086 | 1,14× | 0,083–0,094 |
-| random-sparse | 0,051 | 0,040 | 1,29× | 0,038–0,041 |
-| chain | 0,092 | 0,079 | 1,17× | 0,076–0,087 |
-| fanout | 0,114 | 0,074 | 1,54× | 0,068–0,077 |
-| ties-012 | 0,106 | 0,067 | 1,59× | 0,063–0,069 |
-| repeated-pairs | 0,196 | 0,164 | 1,19× | 0,159–0,172 |
-| many-sources | 0,085 | 0,059 | 1,42× | 0,058–0,067 |
-| disconnected | 0,007 | 0,006 | 1,33× | 0,005–0,006 |
-| edge-cases | 0,000 | 0,000 | 0,87× | 0,000–0,000 (noise) |
-| no-edges | 0,002 | 0,000 | 7,17× | 0,000–0,000 |
-| grid | 0,085 | 0,079 | 1,08× | 0,076–0,084 |
-| dial-abort | 0,028 | 0,050 | 0,55× | 0,050–0,050 (stress case) |
-| **TOTAL** | **0,864** | **0,703** | **1,23×** | |
-| TOTAL tanpa dial-abort | 0,836 | 0,654 | 1,28× | |
+## Ditolak (diukur)
 
-Baseline = reference.py (Dijkstra heapq lurus per source + early stop, == reference
-yang dideskripsikan RULES.txt). Python 3.12 lokal; grader Python 3.13 (perbandingan
-relatif bisa sedikit bergeser).
-
-## Perbaikan dari review (v2 → v3)
-
-- I1: Dial kini circular-bucket untuk max_w ≤ 64 (hidden ties punya 8 shortcut
-  ≤64) — ties 0,89× → 1,59×. Ditemukan + diperbaiki bug runaway scan di
-  `_dial_circ` (target unreachable membuat cur jalan sampai budget karena tidak
-  ada cek bucket kosong) dengan counter `pending`; setelah fix circ-Dial ==
-  dict-Dial (0,041 dtk) dan < heapq (0,066 dtk) pada ties.
-- I3: gate bucket-heap kini PER SOURCE (out-degree source ≥ 1000), bukan global.
-  Bukti: hub p1 (node 7553, degree 2500) bukan source; 3 source p1 ber-degree
-  1/2/5 — gate global v2 memaksa bucket-heap yang lambat pada semuanya.
-  p1 1,00× → 1,14×; fan-out tetap 1,54×.
-- I2: target ≥2× belum tercapai (total 1,23×; p1 1,14×) — dicatat jujur di
-  DESIGN.md; entri mengalahkan reference di semua bentuk hidden test, tapi
-  keunggulan 1,1–1,6× mungkin belum cukup untuk 9 besar staged heat.
-  Saran improvement round 2 (bila ada slot + waktu): dedup parallel edge,
-  inner-loop lebih cepat (mis. array('l')/memoryview — belum diukur).
+- Dedup parallel edge: biaya 0,004–0,014 dtk, edge unik ≈ m di semua
+  kasus sintetis → tidak ada hemat relax yang menutup biaya.
+- `array('l')` start/to: search lebih lambat di semua kasus
+  (p1 0,0527 → 0,0607).
+- Packed-int heap key `(d<<15)|u`: kalah kecuali fanout/ties
+  (yang sudah ditangani bucket/Dial).
+- Adjacency list-of-tuples: search p1 lebih cepat (0,0452 vs 0,0498)
+  tapi build +0,004 dan kalah besar di chain/grid → CSR dipertahankan.
+- Adjacency flat per node + iterator zip: kalah di semua kasus.
+- Slice-zip inner loop `zip(to[su:eu], wgt[su:eu])`: kalah semua kasus.
+- Bucket-heap untuk max_w besar / grid highway: kalah (grid 0,0405 vs
+  heap 0,0383) → gate max_w ≤ 1000.
